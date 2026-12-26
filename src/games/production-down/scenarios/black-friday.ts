@@ -6,7 +6,7 @@ export const blackFridayScenario: ScenarioDefinition = {
   title: "The Black Friday Meltdown",
   subtitle: "E-commerce checkout latency spiking as database CPU hits 98%.",
   difficulty: "easy",
-  estimatedMinutes: 8,
+  estimatedMinutes: 3,
   alertTitle: "P1 Alert: Checkout API p95 latency > 2,400ms",
   businessImpact:
     "Flash sale traffic tripled checkout volume. Orders are timing out and carts fail to load.",
@@ -200,6 +200,7 @@ export const blackFridayScenario: ScenarioDefinition = {
           message: "CREATE INDEX CONCURRENTLY idx_products_promo_tag completed; query time dropped to 2ms.",
         },
       ],
+      unlockedBy: ["inspect-slow-queries", "inspect-deployments"],
       effects: {
         dbQueryCostMultiplier: 0.3,
       },
@@ -223,6 +224,7 @@ export const blackFridayScenario: ScenarioDefinition = {
           message: "Promo catalog cache enabled; hit rate climbing above 88%.",
         },
       ],
+      unlockedBy: ["inspect-app-logs", "inspect-deployments"],
       effects: {
         cacheHitTarget: 90,
       },

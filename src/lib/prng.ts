@@ -14,6 +14,19 @@ export function createPrng(seed: number): () => number {
 }
 
 /**
+ * Deterministic Fisher-Yates shuffle. Returns a new array.
+ */
+export function shuffleWithSeed<T>(items: readonly T[], seed: number): T[] {
+  const rand = createPrng(seed);
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j]!, out[i]!];
+  }
+  return out;
+}
+
+/**
  * Hash a string into a deterministic 32-bit unsigned integer seed.
  */
 export function hashSeed(input: string): number {

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   Activity,
   AlertTriangle,
@@ -12,11 +12,11 @@ import {
   Copy,
   DollarSign,
   Flame,
+  Lock,
   Pause,
   Play,
   RotateCcw,
   Server,
-  Sparkles,
   Terminal,
   Wrench,
 } from "lucide-react";
@@ -24,19 +24,27 @@ import { useProductionDownStore } from "./useProductionDownStore";
 import { TelemetryCharts } from "./TelemetryCharts";
 import { SystemTopology } from "./SystemTopology";
 import { CoOpPanel, type ChatItem } from "./CoOpPanel";
-import { canExecuteAction } from "../engine/simulator";
+import { ResultBurst } from "./ResultBurst";
+import { canExecuteAction, isActionLocked } from "../engine/simulator";
 import { PRODUCTION_DOWN_SCENARIOS } from "../scenarios";
+import { DAILY_SLUG } from "../scenarios/daily";
+import { TWISTS } from "../scenarios/twists";
+import { useToday } from "./useToday";
+import { currentStreak, recordDaily, recordScenario } from "@/lib/progress";
+import { updateProgress, useProgress } from "@/lib/useProgress";
 import { encodeResultSearchParams } from "@/lib/security/resultToken";
 import {
   buildWsUrl,
   createCoOpRoom,
+  type CoOpGameEvent,
   type CoOpServerMessage,
 } from "@/lib/multiplayer/wsClient";
 import type { CoOpRole } from "@/lib/multiplayer/types";
 import { LEARN_GUIDES } from "@/lib/guides";
 import { Badge } from "@/components/ui/Badge";
+import { AnimatedNumber } from "@/components/ui/AnimatedNumber";
 import { AdSlot } from "@/components/platform/AdSlot";
-import type { MetricsSnapshot } from "../types";
+import { hashSeed, shuffleWithSeed } from "@/lib/prng";
 
 interface IncidentWorkspaceProps {
   initialScenarioSlug?: string;
@@ -62,8 +70,10 @@ export function IncidentWorkspace({
   const {
     scenario,
     sim,
+    twist,
     autoTick,
     selectScenario,
+    loadRun,
     start,
     tick,
     runAction,
@@ -79,7 +89,6 @@ export function IncidentWorkspace({
   const [selectedCause, setSelectedCause] = useState<string>("");
   const [copiedShare, setCopiedShare] = useState(false);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
-  const prevMetricsRef = useRef<MetricsSnapshot>(sim.metrics);
 
   // M2 Co-op state
   const [coopConnected, setCoopConnected] = useState(false);
@@ -91,24 +100,79 @@ export function IncidentWorkspace({
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    if (initialScenarioSlug && initialScenarioSlug !== scenario.slug) {
-      selectScenario(initialScenarioSlug);
+    // Only the link decides here; depending on the current scenario would undo the dropdown.
+    if (initialScenarioSlug) selectScenario(initialScenarioSlug);
+  }, [initialScenarioSlug, selectScenario]);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(null), 7000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const isDaily = scenario.slug === DAILY_SLUG;
+  const progress = useProgress();
+  const today = useToday();
+
+  useEffect(() => {
+    if (sim.phase !== "completed" || !sim.score) return;
+    const { total, grade } = sim.score;
+    updateProgress((p) =>
+      isDaily ? recordDaily(p, sim.seed, total, grade) : recordScenario(p, scenario.id, total, grade),
+    );
+  }, [sim.phase, sim.score, sim.seed, isDaily, scenario.id]);
+
+  const newSeed = () => Date.now() >>> 0;
+  const playScenario = (...args: Parameters<typeof selectScenario>) => {
+    if (!sendCoOp("reset", `${args[0]}:${newSeed()}`)) {
+      clearRunUi();
+      selectScenario(...args);
     }
-  }, [initialScenarioSlug, scenario.slug, selectScenario]);
+    window.scrollTo({ top: 0 });
+  };
+  const currentIndex = PRODUCTION_DOWN_SCENARIOS.findIndex((s) => s.id === scenario.id);
+  const upNext = PRODUCTION_DOWN_SCENARIOS.map(
+    (_, i, all) => all[(currentIndex + 1 + i) % all.length]!,
+  ).filter((s) => s.id !== scenario.id);
+  const nextScenario = upNext.find((s) => !progress.best[s.id]) ?? upNext[0]!;
+  const nextTwist = TWISTS[(TWISTS.findIndex((t) => t.id === twist?.id) + 1) % TWISTS.length]!;
+
+  const rootCauseOptions = useMemo(
+    () => shuffleWithSeed(scenario.rootCauseOptions, sim.seed ^ hashSeed(scenario.id)),
+    [scenario, sim.seed],
+  );
+
+  /**
+   * Sends a game event to the room. Both players, the sender included, apply it when the server
+   * echoes it back. Returns false in solo play, where the caller applies it directly.
+   */
+  const sendCoOp = (type: CoOpGameEvent, payload = "") => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return false;
+    wsRef.current.send(JSON.stringify({ type, payload }));
+    return true;
+  };
 
   useEffect(() => {
     if (sim.phase !== "active" || !autoTick) return;
     // In co-op mode, only the Application Engineer drives the shared auto-tick clock.
     if (coopConnected && coopRole !== "app") return;
     const timer = setInterval(() => {
-      if (coopConnected && wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: "tick", payload: "" }));
-      } else {
-        tick();
-      }
-    }, 3500);
+      if (!sendCoOp("tick")) tick();
+    }, 6000);
     return () => clearInterval(timer);
   }, [sim.phase, autoTick, tick, coopConnected, coopRole]);
+
+  const closeSocket = () => {
+    const ws = wsRef.current;
+    wsRef.current = null;
+    ws?.close();
+  };
+
+  const clearRunUi = () => {
+    setSelectedCause("");
+    setFeedback(null);
+    setLogSourceFilter(null);
+  };
 
   const connectToRoom = (
     roomId: string,
@@ -116,7 +180,7 @@ export function IncidentWorkspace({
     role: CoOpRole,
     slug: string,
   ) => {
-    wsRef.current?.close();
+    closeSocket();
     setCoopError(null);
     const ws = new WebSocket(buildWsUrl(roomId, token, role));
     wsRef.current = ws;
@@ -160,22 +224,31 @@ export function IncidentWorkspace({
         } else if (msg.type === "tick") {
           tick();
         } else if (msg.type === "action") {
-          runAction(msg.payload);
+          performAction(msg.payload);
         } else if (msg.type === "diagnosis") {
           submitDiagnosis(msg.payload);
+        } else if (msg.type === "to_diagnosis") {
+          goToDiagnosis();
+        } else if (msg.type === "reset") {
+          const [nextSlug = "", seed] = msg.payload.split(":");
+          clearRunUi();
+          loadRun(nextSlug, Number(seed));
         }
       } catch {
         // Ignore malformed server messages.
       }
     };
 
-    ws.onerror = () => {
-      setCoopError("Could not connect to co-op server. Check that Go backend is running.");
-    };
-
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (wsRef.current !== ws) return; // Left on purpose, or replaced by a newer connection.
+      wsRef.current = null;
       setCoopConnected(false);
       setPartnerOnline(false);
+      setCoopError(
+        ev.reason
+          ? `Could not stay in the room: ${ev.reason}.`
+          : "Lost the connection to the room. Reload the page to rejoin.",
+      );
     };
   };
 
@@ -188,21 +261,30 @@ export function IncidentWorkspace({
         initialScenarioSlug ?? scenario.slug,
       );
     }
-    return () => {
-      wsRef.current?.close();
-    };
+    return closeSocket;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCreateCoOp = async (chosenRole: CoOpRole) => {
     setCoopError(null);
+    // The partner always joins on the default seed, so the host has to be on it too.
+    restart();
     try {
-      const created = await createCoOpRoom(scenario.slug, sim.seed);
-      connectToRoom(created.roomId, created.inviteToken, chosenRole, created.scenarioSlug);
-    } catch {
-      setCoopError(
-        "Co-op server unreachable at localhost:8080. Start Go backend (`docker compose up`) to host.",
+      const created = await createCoOpRoom(
+        scenario.slug,
+        useProductionDownStore.getState().sim.seed,
       );
+      connectToRoom(created.roomId, created.inviteToken, chosenRole, created.scenarioSlug);
+      // Keep the room in the address bar so the host can reload without losing the game.
+      const own = new URLSearchParams({
+        scenario: created.scenarioSlug,
+        room: created.roomId,
+        token: created.inviteToken,
+        role: chosenRole,
+      });
+      window.history.replaceState(null, "", `?${own.toString()}`);
+    } catch {
+      setCoopError("Co-op is not available right now. You can still play solo.");
     }
   };
 
@@ -213,8 +295,8 @@ export function IncidentWorkspace({
   };
 
   const handleLeaveCoOp = () => {
-    wsRef.current?.close();
-    wsRef.current = null;
+    closeSocket();
+    window.history.replaceState(null, "", `?scenario=${scenario.slug}`);
     setCoopConnected(false);
     setPartnerOnline(false);
     setInviteUrl(null);
@@ -222,16 +304,17 @@ export function IncidentWorkspace({
   };
 
   const handleRunAction = (actionId: string) => {
-    if (coopConnected && wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "action", payload: actionId }));
-      return;
-    }
-    const before = sim.metrics;
-    prevMetricsRef.current = before;
+    if (!sendCoOp("action", actionId)) performAction(actionId);
+  };
+
+  const performAction = (actionId: string) => {
+    // Read the store directly: socket handlers outlive the render that created them.
+    const previous = useProductionDownStore.getState().sim;
+    const before = previous.metrics;
     runAction(actionId);
     const afterState = useProductionDownStore.getState().sim;
     const last = afterState.actionHistory[afterState.actionHistory.length - 1];
-    if (!last) return;
+    if (!last || afterState === previous) return;
 
     const after = afterState.metrics;
     const deltas: string[] = [];
@@ -304,11 +387,22 @@ export function IncidentWorkspace({
   };
 
   return (
-    <div
-      className={`mx-auto max-w-6xl px-4 py-6 transition-shadow duration-500 sm:px-6 ${
-        isCritical ? "ring-1 ring-inset ring-rose-500/30" : ""
-      }`}
-    >
+    <MotionConfig reducedMotion="user">
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <AnimatePresence>
+        {isCritical && (
+          <motion.div
+            key="vignette"
+            aria-hidden
+            className="pointer-events-none fixed inset-0 z-20 shadow-[inset_0_0_140px_rgba(244,63,94,0.35)]"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: [0.35, 0.9, 0.35] }}
+            exit={{ opacity: 0, transition: { duration: 0.6 } }}
+            transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Top Scenario Switcher & Controls */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -317,6 +411,7 @@ export function IncidentWorkspace({
             <span className="text-xs text-slate-400">
               {coopConnected ? "2-Player Co-op" : "Solo Incident Simulator"}
             </span>
+            {twist && <Badge variant="amber">Twist: {twist.label}</Badge>}
             {isCritical && (
               <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300">
                 <Flame className="h-3 w-3 animate-pulse" /> Critical Outage
@@ -330,14 +425,10 @@ export function IncidentWorkspace({
           <select
             aria-label="Select scenario"
             value={scenario.slug}
-            onChange={(e) => {
-              setSelectedCause("");
-              setFeedback(null);
-              setLogSourceFilter(null);
-              selectScenario(e.target.value);
-            }}
+            onChange={(e) => playScenario(e.target.value)}
             className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
           >
+            {!coopConnected && <option value={DAILY_SLUG}>Daily Incident</option>}
             {PRODUCTION_DOWN_SCENARIOS.map((s) => (
               <option key={s.id} value={s.slug}>
                 {s.title} ({s.difficulty})
@@ -348,10 +439,9 @@ export function IncidentWorkspace({
           <button
             type="button"
             onClick={() => {
-              setSelectedCause("");
-              setFeedback(null);
-              setLogSourceFilter(null);
-              restart();
+              if (sendCoOp("reset", `${scenario.slug}:${newSeed()}`)) return;
+              clearRunUi();
+              restart(newSeed());
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500"
           >
@@ -361,17 +451,19 @@ export function IncidentWorkspace({
       </div>
 
       {/* Co-op Room Panel (M2 Go WebSocket) */}
-      <CoOpPanel
-        connected={coopConnected}
-        role={coopRole}
-        partnerOnline={partnerOnline}
-        inviteUrl={inviteUrl}
-        chatMessages={chatMessages}
-        error={coopError}
-        onCreateRoom={handleCreateCoOp}
-        onSendChat={handleSendChat}
-        onLeave={handleLeaveCoOp}
-      />
+      {((sim.phase === "briefing" && !twist) || coopConnected || coopError) && (
+        <CoOpPanel
+          connected={coopConnected}
+          role={coopRole}
+          partnerOnline={partnerOnline}
+          inviteUrl={inviteUrl}
+          chatMessages={chatMessages}
+          error={coopError}
+          onCreateRoom={handleCreateCoOp}
+          onSendChat={handleSendChat}
+          onLeave={handleLeaveCoOp}
+        />
+      )}
 
       {/* Sticky KPI Status Bar */}
       <div className="sticky top-[57px] z-30 mb-5 rounded-xl border border-slate-800 bg-slate-950/95 p-3 shadow-lg backdrop-blur">
@@ -382,7 +474,7 @@ export function IncidentWorkspace({
                 <Activity className="h-3.5 w-3.5" /> Health
               </span>
               <span className={`font-mono font-bold ${healthColor}`}>
-                {sim.metrics.systemHealth.toFixed(0)}%
+                <AnimatedNumber value={sim.metrics.systemHealth} />%
               </span>
             </div>
             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
@@ -401,7 +493,7 @@ export function IncidentWorkspace({
                 sim.metrics.errorRate > 5 ? "text-rose-400" : "text-emerald-400"
               }`}
             >
-              {sim.metrics.errorRate.toFixed(1)}%
+              <AnimatedNumber value={sim.metrics.errorRate} decimals={1} />%
             </span>
           </div>
 
@@ -410,7 +502,7 @@ export function IncidentWorkspace({
               <DollarSign className="h-3.5 w-3.5" /> Budget
             </span>
             <span className="font-mono text-sm font-bold text-cyan-300">
-              ${sim.metrics.budget}
+              $<AnimatedNumber value={sim.metrics.budget} />
             </span>
           </div>
 
@@ -419,7 +511,7 @@ export function IncidentWorkspace({
               <Clock className="h-3.5 w-3.5" /> Elapsed
             </span>
             <span className="font-mono text-sm font-bold text-slate-200">
-              {sim.metrics.elapsedSeconds}s / {scenario.maxDurationSeconds}s
+              {sim.metrics.elapsedSeconds}/{scenario.maxDurationSeconds}s
             </span>
           </div>
 
@@ -437,16 +529,22 @@ export function IncidentWorkspace({
         {feedback && sim.phase === "active" && (
           <motion.div
             key={feedback.id}
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.22 }}
-            className={`mb-5 flex flex-col justify-between gap-2 rounded-xl border px-4 py-3 sm:flex-row sm:items-center ${
+            role="status"
+            initial={{ opacity: 0, y: 24, scale: 0.97 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              scale: 1,
+              x: feedback.quality === "harmful" ? [0, -8, 8, -5, 5, 0] : 0,
+            }}
+            exit={{ opacity: 0, y: 16 }}
+            transition={{ duration: 0.35 }}
+            className={`pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-2xl flex-col justify-between gap-2 rounded-xl border px-4 py-3 shadow-2xl sm:flex-row sm:items-center ${
               feedback.quality === "helpful"
-                ? "border-emerald-500/40 bg-emerald-950/30"
+                ? "border-emerald-500/50 bg-emerald-950"
                 : feedback.quality === "harmful"
-                  ? "border-rose-500/40 bg-rose-950/30"
-                  : "border-amber-500/40 bg-amber-950/30"
+                  ? "border-rose-500/50 bg-rose-950"
+                  : "border-amber-500/50 bg-amber-950"
             }`}
           >
             <div className="text-xs">
@@ -494,6 +592,11 @@ export function IncidentWorkspace({
             <p className="mt-3 text-sm leading-relaxed text-slate-300">
               {scenario.businessImpact}
             </p>
+            {twist && (
+              <p className="mt-3 rounded-lg border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+                Twist: {twist.detail}
+              </p>
+            )}
 
             <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs">
               <div>
@@ -513,11 +616,7 @@ export function IncidentWorkspace({
             <button
               type="button"
               onClick={() => {
-                if (coopConnected && wsRef.current?.readyState === WebSocket.OPEN) {
-                  wsRef.current.send(JSON.stringify({ type: "start", payload: "" }));
-                } else {
-                  start();
-                }
+                if (!sendCoOp("start")) start();
               }}
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
@@ -538,7 +637,6 @@ export function IncidentWorkspace({
           >
             {/* Interactive Animated System Topology */}
             <SystemTopology
-              scenarioId={scenario.id}
               metrics={sim.metrics}
               parameters={sim.parameters}
               selectedSource={logSourceFilter}
@@ -728,24 +826,29 @@ export function IncidentWorkspace({
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-white">Response Actions</h2>
                     <div className="flex items-center gap-2">
+                      {/* In co-op the Application Engineer runs the clock. */}
+                      {(!coopConnected || coopRole === "app") && (
+                        <button
+                          type="button"
+                          onClick={toggleAutoTick}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500"
+                        >
+                          {autoTick ? (
+                            <>
+                              <Pause className="h-3 w-3" /> Auto
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3 w-3" /> Paused
+                            </>
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={toggleAutoTick}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500"
-                      >
-                        {autoTick ? (
-                          <>
-                            <Pause className="h-3 w-3" /> Auto
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3 w-3" /> Paused
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={tick}
+                        onClick={() => {
+                          if (!sendCoOp("tick")) tick();
+                        }}
                         className="rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:border-slate-500"
                       >
                         +{scenario.tickSeconds}s
@@ -762,9 +865,27 @@ export function IncidentWorkspace({
                         action.role !== coopRole;
                       const allowed = status.allowed && !roleLocked;
                       const used = sim.actionUses[action.id] ?? 0;
+                      if (sim.phase === "active" && isActionLocked(sim, action)) {
+                        return (
+                          <div
+                            key={`${action.id}-locked`}
+                            className="flex items-center gap-2 rounded-xl border border-dashed border-slate-700 px-3 py-2.5 text-xs text-slate-400"
+                          >
+                            <Lock className="h-3.5 w-3.5 shrink-0" />
+                            Targeted fix locked. Inspect the system to find evidence for it.
+                          </div>
+                        );
+                      }
                       return (
                         <motion.button
                           key={action.id}
+                          initial={
+                            action.unlockedBy
+                              ? { opacity: 0, scale: 0.94, boxShadow: "0 0 0 2px rgba(34,211,238,0.9)" }
+                              : false
+                          }
+                          animate={{ opacity: 1, scale: 1, boxShadow: "0 0 0 0px rgba(34,211,238,0)" }}
+                          transition={{ duration: 0.3, boxShadow: { duration: 1.6 } }}
                           type="button"
                           disabled={!allowed}
                           whileHover={allowed ? { scale: 1.01 } : undefined}
@@ -773,7 +894,7 @@ export function IncidentWorkspace({
                           className={`w-full rounded-xl border p-3 text-left transition ${
                             allowed
                               ? "border-slate-700/80 bg-slate-950/70 hover:border-emerald-500/60 hover:bg-slate-900"
-                              : "cursor-not-allowed border-slate-800/50 bg-slate-950/30 opacity-50"
+                              : "cursor-not-allowed border-slate-800/50 bg-slate-950/30 [&>*]:opacity-50"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -791,12 +912,14 @@ export function IncidentWorkspace({
                               </Badge>
                             </div>
                           </div>
-                          <p className="mt-1 text-xs text-slate-400">{action.description}</p>
-                          <p className="mt-1 text-[11px] text-slate-500">
+                          {used < action.maxUses && (
+                            <p className="mt-1 text-xs text-slate-400">{action.description}</p>
+                          )}
+                          <p className="mt-1 text-[11px] text-slate-400">
                             Used {used}/{action.maxUses}
                             {roleLocked
                               ? ` · Assigned to ${action.role === "app" ? "App" : "Infra"} Engineer`
-                              : !status.allowed && status.reason
+                              : !status.allowed && status.reason && used < action.maxUses
                                 ? ` · ${status.reason}`
                                 : ""}
                           </p>
@@ -807,7 +930,9 @@ export function IncidentWorkspace({
 
                   <button
                     type="button"
-                    onClick={goToDiagnosis}
+                    onClick={() => {
+                      if (!sendCoOp("to_diagnosis")) goToDiagnosis();
+                    }}
                     className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
                   >
                     Proceed to Root Cause Diagnosis <ArrowRight className="h-3.5 w-3.5" />
@@ -858,12 +983,12 @@ export function IncidentWorkspace({
               What caused this incident?
             </h2>
             <p className="mt-1 text-sm text-slate-300">
-              Select the root cause supported by the metrics and logs you observed (worth 25
-              points).
+              Select the root cause your evidence supports. The right answer earns 10 points, plus up
+              to 15 for clues you found ({discoveredCount}/{diagnosticActions.length}).
             </p>
 
             <div className="mt-5 space-y-3">
-              {scenario.rootCauseOptions.map((opt) => (
+              {rootCauseOptions.map((opt) => (
                 <label
                   key={opt.id}
                   className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm transition ${
@@ -888,7 +1013,9 @@ export function IncidentWorkspace({
             <button
               type="button"
               disabled={!selectedCause}
-              onClick={() => submitDiagnosis(selectedCause)}
+              onClick={() => {
+                if (!sendCoOp("diagnosis", selectedCause)) submitDiagnosis(selectedCause);
+              }}
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Submit Diagnosis & View Learning Report
@@ -904,29 +1031,42 @@ export function IncidentWorkspace({
             animate={{ opacity: 1, y: 0 }}
             className="space-y-6"
           >
-            <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/90 p-6">
+            <div
+              className={`relative overflow-hidden rounded-2xl border bg-slate-900/90 p-6 ${
+                sim.outcome === "resolved" ? "border-emerald-500/30" : "border-rose-500/30"
+              }`}
+            >
+              {sim.outcome === "resolved" && <ResultBurst seed={sim.seed} />}
               <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant={sim.outcome === "resolved" ? "emerald" : "rose"}>
-                      {sim.outcome === "resolved" ? "Incident Resolved" : "SLA Breached"}
-                    </Badge>
-                    <motion.div
-                      initial={{ scale: 0.6, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ type: "spring", stiffness: 260, damping: 18 }}
-                    >
-                      <Badge variant="cyan">
-                        <Sparkles className="mr-1 h-3 w-3" /> Grade {sim.score.grade}
+                <div className="flex items-center gap-5">
+                  <motion.div
+                    aria-label={`Grade ${sim.score.grade}`}
+                    role="img"
+                    className={`grid h-20 w-20 shrink-0 place-items-center rounded-2xl border-2 text-5xl font-black ${
+                      sim.outcome === "resolved"
+                        ? "border-emerald-400 text-emerald-300"
+                        : "border-rose-400 text-rose-300"
+                    }`}
+                    initial={{ scale: 2.6, opacity: 0, rotate: -18 }}
+                    animate={{ scale: 1, opacity: 1, rotate: -6 }}
+                    transition={{ type: "spring", stiffness: 320, damping: 17, delay: 0.7 }}
+                  >
+                    {sim.score.grade}
+                  </motion.div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={sim.outcome === "resolved" ? "emerald" : "rose"}>
+                        {sim.outcome === "resolved" ? "Incident Resolved" : "SLA Breached"}
                       </Badge>
-                    </motion.div>
+                    </div>
+                    <h2 className="mt-3 text-3xl font-bold text-white">
+                      Score: <AnimatedNumber from={0} value={sim.score.total} duration={0.9} /> / 100
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-300">
+                      Elapsed: {sim.metrics.elapsedSeconds}s · Budget left: ${sim.metrics.budget} · Clues:{" "}
+                      {discoveredCount}/{diagnosticActions.length}
+                    </p>
                   </div>
-                  <h2 className="mt-3 text-3xl font-bold text-white">
-                    Score: {sim.score.total} / 100
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-300">
-                    Elapsed: {sim.metrics.elapsedSeconds}s · Budget left: ${sim.metrics.budget}
-                  </p>
                 </div>
 
                 <div className="flex flex-wrap gap-3">
@@ -953,6 +1093,40 @@ export function IncidentWorkspace({
                 <ScoreTile label="Cost Eff." value={sim.score.costEfficiency} max={15} />
                 <ScoreTile label="Time Eff." value={sim.score.timeEfficiency} max={10} />
                 <ScoreTile label="Harm Avoid." value={sim.score.harmAvoidance} max={10} />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-4 rounded-2xl border border-cyan-500/40 bg-cyan-950/30 p-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-white">
+                  {isDaily && today !== null
+                    ? `Daily streak: ${currentStreak(progress, today)}`
+                    : `Up next: ${nextScenario.title}`}
+                </h3>
+                <p className="mt-1 text-sm text-slate-300">
+                  {isDaily
+                    ? "A new incident starts at 00:00 UTC. Come back tomorrow to keep your streak."
+                    : nextScenario.subtitle}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                {!isDaily && !coopConnected && (
+                  <button
+                    type="button"
+                    onClick={() => playScenario(scenario.slug, nextTwist.id)}
+                    className="rounded-xl border border-amber-500/50 px-4 py-2.5 text-sm font-semibold text-amber-200 hover:bg-amber-500/10"
+                  >
+                    Replay With {nextTwist.label}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => playScenario(nextScenario.slug)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-300"
+                >
+                  {isDaily ? `Play ${nextScenario.title}` : "Next Incident"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
@@ -1037,6 +1211,7 @@ export function IncidentWorkspace({
         )}
       </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }
 

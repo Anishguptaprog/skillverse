@@ -21,7 +21,11 @@ export function calculateScore(
   const selectedOption = scenario.rootCauseOptions.find(
     (o) => o.id === selectedRootCauseId,
   );
-  const rootCause = selectedOption?.isCorrect ? 25 : 0;
+  // 10 points for the right answer, up to 15 more for the evidence behind it.
+  const clues = scenario.actions.filter((a) => a.category === "diagnostic");
+  const cluesFound = clues.filter((a) => (state.actionUses[a.id] ?? 0) > 0).length;
+  const evidenceRatio = clues.length > 0 ? cluesFound / clues.length : 1;
+  const rootCause = selectedOption?.isCorrect ? 10 + Math.round(evidenceRatio * 15) : 0;
 
   const budgetRatio = clamp(state.metrics.budget / scenario.initialBudget, 0, 1);
   const costEfficiency = Math.round(budgetRatio * 15);

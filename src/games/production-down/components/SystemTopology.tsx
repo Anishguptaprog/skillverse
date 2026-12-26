@@ -1,15 +1,20 @@
 "use client";
 
+import { useRef } from "react";
 import { motion } from "motion/react";
 import { Database, Globe, Layers, Server, Zap } from "lucide-react";
+import { AnimatedNumber } from "@/components/ui/AnimatedNumber";
+import { FLOW_COLORS, RequestFlow } from "./RequestFlow";
 import type { MetricsSnapshot, SimulationState } from "../types";
 
 interface SystemTopologyProps {
-  scenarioId: string;
   metrics: MetricsSnapshot;
   parameters: SimulationState["parameters"];
   selectedSource: string | null;
-  onSelectSource: (source: string | null) => void;
+  /** Omit for a display-only topology. */
+  onSelectSource?: (source: string | null) => void;
+  /** Freezes the traffic animation. */
+  paused?: boolean;
 }
 
 type NodeStatus = "healthy" | "warn" | "critical";
@@ -40,13 +45,14 @@ function statusStyles(status: NodeStatus) {
 }
 
 export function SystemTopology({
-  scenarioId,
   metrics,
   parameters,
   selectedSource,
   onSelectSource,
+  paused = false,
 }: SystemTopologyProps) {
-  const isQueue = scenarioId === "never-ending-queue";
+  const stageRef = useRef<HTMLDivElement>(null);
+  const isQueue = parameters.queueArrivalRate > 0;
 
   const gatewayStatus: NodeStatus =
     metrics.errorRate > 15 ? "critical" : metrics.errorRate > 4 ? "warn" : "healthy";
@@ -66,10 +72,22 @@ export function SystemTopology({
   const dbStatus: NodeStatus =
     metrics.dbCpu > 85 ? "critical" : metrics.dbCpu > 65 ? "warn" : "healthy";
 
-  const toggle = (src: string) =>
-    onSelectSource(selectedSource === src ? null : src);
+  const toggle = (src: string) => onSelectSource?.(selectedSource === src ? null : src);
 
-  const pulseDuration = Math.max(0.6, 2.4 - metrics.rps / 1500);
+  const legend: [string, string][] = isQueue
+    ? [
+        [FLOW_COLORS.request, "Incoming"],
+        [FLOW_COLORS.miss, "Waiting in queue"],
+        [FLOW_COLORS.hit, "Delivered"],
+        [FLOW_COLORS.failed, "Failed"],
+      ]
+    : [
+        [FLOW_COLORS.request, "Request"],
+        [FLOW_COLORS.hit, "Served from cache"],
+        [FLOW_COLORS.miss, "Needs the database"],
+        [FLOW_COLORS.failed, "Failed"],
+      ];
+  if (parameters.rateLimitFactor < 1) legend.push([FLOW_COLORS.shed, "Throttled"]);
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
@@ -80,46 +98,55 @@ export function SystemTopology({
             Live System Topology
           </h3>
         </div>
-        <span className="text-[11px] text-slate-500">
-          {selectedSource ? `Filtering logs: ${selectedSource}` : "Click node to filter logs"}
-        </span>
+        {onSelectSource && (
+          <span className="text-[11px] text-slate-400">
+            {selectedSource ? `Filtering logs: ${selectedSource}` : "Click node to filter logs"}
+          </span>
+        )}
       </div>
 
-      {/* Desktop/Tablet Topology Flow */}
-      <div className="relative flex flex-col items-stretch justify-between gap-3 sm:flex-row sm:items-center">
+      <div
+        ref={stageRef}
+        className="relative flex flex-col items-stretch gap-8 sm:flex-row sm:gap-[8%]"
+      >
+        <RequestFlow
+          stageRef={stageRef}
+          isQueue={isQueue}
+          metrics={metrics}
+          parameters={parameters}
+          paused={paused}
+        />
+
         <TopologyNode
           title="Traffic"
-          metric={`${metrics.rps} rps`}
+          metric={<><AnimatedNumber value={metrics.rps} /> rps</>}
           sub={`${metrics.errorRate.toFixed(1)}% err`}
+          level={metrics.errorRate}
           status={gatewayStatus}
           icon={<Globe className="h-4 w-4" />}
           active={selectedSource === null}
-          onClick={() => onSelectSource(null)}
+          onClick={() => onSelectSource?.(null)}
         />
 
-        <TrafficLink duration={pulseDuration} hot={gatewayStatus !== "healthy"} />
-
         <TopologyNode
-          title={isQueue ? "Auth API" : "App Pods"}
-          metric={`CPU ${metrics.appCpu.toFixed(0)}%`}
+          title={isQueue ? "API" : "App Pods"}
+          metric={<>CPU <AnimatedNumber value={metrics.appCpu} />%</>}
           sub={`${parameters.appCapacity} pods`}
+          level={metrics.appCpu}
           status={appStatus}
           icon={<Server className="h-4 w-4" />}
           active={selectedSource === "app"}
           onClick={() => toggle("app")}
         />
 
-        <TrafficLink
-          duration={pulseDuration * 0.9}
-          hot={cacheOrQueueStatus !== "healthy"}
-        />
-
         <TopologyNode
           title={isQueue ? "Queue" : "Redis Cache"}
           metric={
-            isQueue
-              ? `${metrics.queueBacklog} msgs`
-              : `${metrics.cacheHitRate.toFixed(0)}% hit`
+            isQueue ? (
+              <><AnimatedNumber value={metrics.queueBacklog} /> msgs</>
+            ) : (
+              <><AnimatedNumber value={metrics.cacheHitRate} />% hit</>
+            )
           }
           sub={
             isQueue
@@ -128,27 +155,33 @@ export function SystemTopology({
                 ? "STAMPEDE"
                 : "TTL cache"
           }
+          level={isQueue ? Math.min(100, metrics.queueBacklog / 80) : metrics.cacheHitRate}
           status={cacheOrQueueStatus}
           icon={isQueue ? <Layers className="h-4 w-4" /> : <Zap className="h-4 w-4" />}
           active={selectedSource === (isQueue ? "queue" : "cache")}
           onClick={() => toggle(isQueue ? "queue" : "cache")}
         />
 
-        <TrafficLink
-          duration={Math.max(0.45, pulseDuration * (metrics.dbCpu > 80 ? 0.6 : 1.2))}
-          hot={dbStatus !== "healthy"}
-        />
-
         <TopologyNode
           title="PostgreSQL"
-          metric={`CPU ${metrics.dbCpu.toFixed(0)}%`}
+          metric={<>CPU <AnimatedNumber value={metrics.dbCpu} />%</>}
           sub={`${metrics.dbConnections}/${parameters.dbPoolSize} conn`}
+          level={metrics.dbCpu}
           status={dbStatus}
           icon={<Database className="h-4 w-4" />}
           active={selectedSource === "db"}
           onClick={() => toggle("db")}
         />
       </div>
+
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
+        {legend.map(([color, label]) => (
+          <li key={label} className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+            {label}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -157,14 +190,17 @@ function TopologyNode({
   title,
   metric,
   sub,
+  level,
   status,
   icon,
   active,
   onClick,
 }: {
   title: string;
-  metric: string;
+  metric: React.ReactNode;
   sub: string;
+  /** 0-100 fill of the bar along the bottom edge. */
+  level: number;
   status: NodeStatus;
   icon: React.ReactNode;
   active: boolean;
@@ -174,15 +210,16 @@ function TopologyNode({
   return (
     <motion.button
       type="button"
+      data-flow-node
       onClick={onClick}
       whileHover={{ scale: 1.03 }}
       whileTap={{ scale: 0.98 }}
-      className={`relative flex flex-1 flex-col items-start rounded-xl border p-3 text-left transition ${st.ring} ${
+      className={`relative z-10 flex flex-1 items-center justify-between gap-2 overflow-hidden rounded-xl border px-3 py-2.5 text-left transition-colors duration-500 sm:flex-col sm:items-start sm:justify-start sm:gap-0 sm:py-4 ${st.ring} ${
         active ? "ring-2 ring-cyan-400/70" : ""
       }`}
     >
       {st.pulse && (
-        <span className="absolute right-2.5 top-2.5 flex h-2 w-2">
+        <span className="absolute right-1.5 top-1.5 flex h-2 w-2 sm:right-2.5 sm:top-2.5">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
         </span>
@@ -191,22 +228,14 @@ function TopologyNode({
         {icon}
         <span>{title}</span>
       </div>
-      <p className="mt-1.5 font-mono text-sm font-bold text-white">{metric}</p>
-      <p className="mt-0.5 font-mono text-[10px] text-slate-400">{sub}</p>
-    </motion.button>
-  );
-}
-
-function TrafficLink({ duration, hot }: { duration: number; hot: boolean }) {
-  return (
-    <div className="relative hidden h-1 w-8 shrink-0 overflow-hidden rounded-full bg-slate-800 sm:block">
-      <motion.div
-        className={`absolute top-0 h-full w-3 rounded-full ${
-          hot ? "bg-rose-400" : "bg-emerald-400"
-        }`}
-        animate={{ x: [-12, 36] }}
-        transition={{ repeat: Infinity, duration, ease: "linear" }}
+      <p className="ml-auto font-mono text-sm font-bold text-white sm:ml-0 sm:mt-1.5">{metric}</p>
+      <p className="font-mono text-[11px] text-slate-400 sm:mt-0.5">{sub}</p>
+      <motion.span
+        className={`absolute bottom-0 left-0 h-1 w-full origin-left ${st.dot}`}
+        initial={false}
+        animate={{ scaleX: level / 100 }}
+        transition={{ type: "spring", stiffness: 90, damping: 18 }}
       />
-    </div>
+    </motion.button>
   );
 }

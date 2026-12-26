@@ -58,6 +58,8 @@ export interface ActionEffects {
   workerThroughputDelta?: number;
   queuePartitioningEnabled?: boolean;
   rateLimitFactor?: number;
+  /** Scales incoming traffic at its source, without rejecting anyone. */
+  trafficMultiplier?: number;
   rollbackApplied?: boolean;
 }
 
@@ -75,6 +77,8 @@ export interface ActionDefinition {
   explanation: string;
   revealLogs?: Omit<LogEntry, "id" | "timestampSec">[];
   effects: ActionEffects;
+  /** Diagnostic action ids; running any one of them unlocks this action. */
+  unlockedBy?: string[];
 }
 
 export interface RootCauseOption {

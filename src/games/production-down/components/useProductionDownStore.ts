@@ -11,13 +11,18 @@ import {
   PRODUCTION_DOWN_SCENARIOS,
   getScenarioBySlug,
 } from "../scenarios";
+import { DAILY_SLUG, dayNumber, getDailyIncident } from "../scenarios/daily";
+import { TWISTS, applyTwist, type TwistId } from "../scenarios/twists";
 import type { ScenarioDefinition, SimulationState } from "../types";
 
 interface ProductionDownStore {
   scenario: ScenarioDefinition;
   sim: SimulationState;
+  twist: (typeof TWISTS)[number] | null;
   autoTick: boolean;
-  selectScenario: (slug: string, seed?: number) => void;
+  selectScenario: (slug: string, twistId?: TwistId) => void;
+  /** Co-op: loads the exact run the team agreed on. Ignores unknown scenarios. */
+  loadRun: (slug: string, seed: number) => void;
   start: () => void;
   tick: () => void;
   runAction: (actionId: string) => void;
@@ -32,15 +37,30 @@ const defaultScenario = PRODUCTION_DOWN_SCENARIOS[0]!;
 export const useProductionDownStore = create<ProductionDownStore>((set, get) => ({
   scenario: defaultScenario,
   sim: createSimulation(defaultScenario, 104729),
+  twist: null,
   autoTick: true,
 
-  selectScenario: (slug, seed = 104729) => {
-    const found = getScenarioBySlug(slug) ?? defaultScenario;
+  selectScenario: (slug, twistId) => {
+    if (slug === DAILY_SLUG) {
+      const { scenario, twist, seed } = getDailyIncident(dayNumber(Date.now()));
+      set({ scenario, twist, sim: createSimulation(scenario, seed), autoTick: true });
+      return;
+    }
+    const base = getScenarioBySlug(slug) ?? defaultScenario;
+    const twist = TWISTS.find((t) => t.id === twistId) ?? null;
+    const scenario = twist ? applyTwist(base, twist.id) : base;
     set({
-      scenario: found,
-      sim: createSimulation(found, seed),
+      scenario,
+      twist,
+      sim: createSimulation(scenario, 104729),
       autoTick: true,
     });
+  },
+
+  loadRun: (slug, seed) => {
+    const scenario = getScenarioBySlug(slug);
+    if (!scenario || !Number.isSafeInteger(seed) || seed < 0) return;
+    set({ scenario, twist: null, sim: createSimulation(scenario, seed), autoTick: true });
   },
 
   start: () => {
@@ -71,7 +91,9 @@ export const useProductionDownStore = create<ProductionDownStore>((set, get) => 
   },
 
   restart: (seed = 104729) => {
-    const { scenario } = get();
-    set({ sim: createSimulation(scenario, seed), autoTick: true });
+    const { scenario, sim } = get();
+    // The daily seed is its day number, which must survive a restart.
+    const nextSeed = scenario.slug === DAILY_SLUG ? sim.seed : seed;
+    set({ sim: createSimulation(scenario, nextSeed), autoTick: true });
   },
 }));

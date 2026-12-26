@@ -57,8 +57,10 @@ export const actionDefinitionSchema = z.object({
     workerThroughputDelta: z.number().optional(),
     queuePartitioningEnabled: z.boolean().optional(),
     rateLimitFactor: z.number().min(0.1).max(1).optional(),
+    trafficMultiplier: z.number().positive().max(1).optional(),
     rollbackApplied: z.boolean().optional(),
   }),
+  unlockedBy: z.array(z.string().min(1)).min(1).optional(),
 });
 
 export const scenarioSchema = z.object({

@@ -6,7 +6,7 @@ export const neverEndingQueueScenario: ScenarioDefinition = {
   title: "The Never-Ending Queue",
   subtitle: "Notification backlog is growing 3x faster than workers drain it.",
   difficulty: "medium",
-  estimatedMinutes: 9,
+  estimatedMinutes: 3,
   alertTitle: "P1 Alert: Notification delivery delay > 22 minutes",
   businessImpact:
     "Password reset emails and 2FA OTPs are stuck in the queue. Users cannot log in.",
@@ -157,6 +157,7 @@ export const neverEndingQueueScenario: ScenarioDefinition = {
           message: "Queue re-partitioned by user_id; load evenly spread across all consumers.",
         },
       ],
+      unlockedBy: ["inspect-queue-metrics", "inspect-worker-logs"],
       effects: {
         queuePartitioningEnabled: true,
       },

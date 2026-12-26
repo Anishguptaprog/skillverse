@@ -6,6 +6,7 @@ import {
   encodeResultSearchParams,
 } from "@/lib/security/resultToken";
 import { getScenarioById } from "@/games/production-down/scenarios";
+import { DAILY_ID, DAILY_SLUG } from "@/games/production-down/scenarios/daily";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 
@@ -64,6 +65,8 @@ export default async function ShareableResultPage({
   }
 
   const scenario = getScenarioById(result.scenarioId);
+  const isDaily = result.scenarioId === DAILY_ID;
+  const replaySlug = isDaily ? DAILY_SLUG : scenario?.slug;
   const ogQuery = encodeResultSearchParams(result);
 
   return (
@@ -77,7 +80,7 @@ export default async function ShareableResultPage({
         </div>
 
         <h1 className="mt-3 text-2xl font-bold text-white">
-          {scenario?.title ?? "Production Down"}
+          {isDaily ? "Daily Incident" : (scenario?.title ?? "Production Down")}
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           Shareable Incident Report Card · Seed #{result.seed}
@@ -117,7 +120,7 @@ export default async function ShareableResultPage({
 
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
-            href={`/play/production-down${scenario ? `?scenario=${scenario.slug}` : ""}`}
+            href={`/play/production-down${replaySlug ? `?scenario=${replaySlug}` : ""}`}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
           >
             <RotateCcw className="h-4 w-4" /> Beat This Score

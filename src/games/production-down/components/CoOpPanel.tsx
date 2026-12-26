@@ -57,7 +57,7 @@ export function CoOpPanel({
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-cyan-400" />
               <span className="text-xs font-semibold text-white">
-                Private 2-Player Co-op Room (M2 Go Server)
+                Private 2-Player Co-op Room
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-400">

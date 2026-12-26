@@ -27,7 +27,7 @@ export const GAMES_CATALOG: GameCatalogEntry[] = [
     category: "Debugging & SRE",
     status: "live",
     players: "Solo (Co-op M2)",
-    duration: "5–15 min",
+    duration: "2–4 min",
     accent: "emerald",
   },
   {

@@ -3,6 +3,7 @@ import { ArrowRight, Activity, ShieldCheck, Sparkles, Clock } from "lucide-react
 import { GAMES_CATALOG } from "@/lib/siteConfig";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
+import { OutageDemo } from "@/games/production-down/components/OutageDemo";
 
 export default function HomePage() {
   const liveGames = GAMES_CATALOG.filter((g) => g.status === "live");
@@ -42,13 +43,15 @@ export default function HomePage() {
             <Activity className="h-4 w-4 text-emerald-400" /> Deterministic telemetry
           </span>
           <span className="flex items-center gap-1.5">
-            <Clock className="h-4 w-4 text-cyan-400" /> 5–15 min sessions
+            <Clock className="h-4 w-4 text-cyan-400" /> 2–4 min sessions
           </span>
           <span className="flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-violet-400" /> Zero trackers or signup walls
           </span>
         </div>
       </section>
+
+      <OutageDemo />
 
       {/* Featured Live Game */}
       <section className="mt-16">
