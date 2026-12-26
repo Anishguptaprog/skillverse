@@ -6,7 +6,7 @@ export const cacheAvalancheScenario: ScenarioDefinition = {
   title: "The Cache Avalanche",
   subtitle: "Cache hit rate collapsed from 94% to 14%, hammering the primary DB.",
   difficulty: "hard",
-  estimatedMinutes: 10,
+  estimatedMinutes: 3,
   alertTitle: "P1 Alert: Redis hit rate < 15% & DB CPU at 99%",
   businessImpact:
     "Homepage and feed APIs are failing with 504 Gateway Timeouts across all regions.",
@@ -133,6 +133,7 @@ export const cacheAvalancheScenario: ScenarioDefinition = {
           message: "TTL jitter enabled (3000s–4200s); cache hit rate recovering.",
         },
       ],
+      unlockedBy: ["inspect-cache-stats"],
       effects: {
         ttlJitterEnabled: true,
         cacheHitTarget: 91,
@@ -157,6 +158,7 @@ export const cacheAvalancheScenario: ScenarioDefinition = {
           message: "Singleflight coalescing active; duplicate DB queries eliminated.",
         },
       ],
+      unlockedBy: ["inspect-db-queries"],
       effects: {
         requestCoalescingEnabled: true,
         dbQueryCostMultiplier: 0.75,
@@ -175,6 +177,7 @@ export const cacheAvalancheScenario: ScenarioDefinition = {
       outcomeQuality: "helpful",
       explanation:
         "Served stale cache entries immediately while refreshing in the background, breaking the stampede.",
+      unlockedBy: ["inspect-cache-stats", "inspect-db-queries"],
       effects: {
         staleFallbackEnabled: true,
         cacheHitTarget: 94,

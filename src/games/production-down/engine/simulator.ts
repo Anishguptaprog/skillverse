@@ -73,12 +73,23 @@ export function proceedToDiagnosis(state: SimulationState): SimulationState {
   };
 }
 
+/** True until the player has found at least one clue that points to this action. */
+export function isActionLocked(state: SimulationState, action: ActionDefinition): boolean {
+  return (
+    action.unlockedBy !== undefined &&
+    !action.unlockedBy.some((id) => (state.actionUses[id] ?? 0) > 0)
+  );
+}
+
 export function canExecuteAction(
   state: SimulationState,
   action: ActionDefinition,
 ): { allowed: boolean; reason?: string } {
   if (state.phase !== "active") {
     return { allowed: false, reason: "Incident is not active." };
+  }
+  if (isActionLocked(state, action)) {
+    return { allowed: false, reason: "Find evidence for this fix first." };
   }
   const used = state.actionUses[action.id] ?? 0;
   if (used >= action.maxUses) {
@@ -140,6 +151,9 @@ export function applyAction(
   }
   if (fx.rateLimitFactor !== undefined) {
     nextParams.rateLimitFactor = clamp(fx.rateLimitFactor, 0.2, 1);
+  }
+  if (fx.trafficMultiplier !== undefined) {
+    nextParams.baseRps *= fx.trafficMultiplier;
   }
   if (fx.rollbackApplied) {
     nextParams.dbQueryCost = Math.max(0.25, nextParams.dbQueryCost * 0.45);
@@ -271,7 +285,9 @@ export function advanceTick(
 
   const dbError = dbCpu > 82 ? (dbCpu - 82) * 1.9 : 0;
   const appError = appCpu > 88 ? (appCpu - 88) * 1.5 : 0;
-  const rateLimitDrop = (1 - p.rateLimitFactor) * 10;
+  // Deliberate load shedding costs some errors, but must stay under the 2% recovery
+  // threshold or throttling would make an otherwise fixed incident unwinnable.
+  const rateLimitDrop = (1 - p.rateLimitFactor) * 6;
   const queueDrop = queueBacklog > 4000 ? Math.min(25, (queueBacklog - 4000) / 300) : 0;
   const errorRate = roundTo(clamp(dbError + appError + rateLimitDrop + queueDrop, 0, 100));
 

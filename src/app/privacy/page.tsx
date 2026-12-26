@@ -21,6 +21,10 @@ export default function PrivacyPage() {
           time, budget, and seed) directly in the URL.
         </p>
         <p>
+          Your best grades and daily streak are saved only in your own browser. They are never sent
+          to us, and clearing your browser data removes them.
+        </p>
+        <p>
           For privacy questions, contact{" "}
           <a href={`mailto:${siteConfig.contactEmail}`} className="text-emerald-400 underline">
             {siteConfig.contactEmail}

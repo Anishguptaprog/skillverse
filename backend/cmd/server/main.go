@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -21,6 +22,14 @@ type createRoomResponse struct {
 	InviteToken  string `json:"inviteToken"`
 	ScenarioSlug string `json:"scenarioSlug"`
 	Seed         int64  `json:"seed"`
+}
+
+// originHost strips the scheme: the websocket library matches origins by host only.
+func originHost(origin string) string {
+	if _, host, ok := strings.Cut(origin, "://"); ok {
+		return host
+	}
+	return origin
 }
 
 func main() {
@@ -92,7 +101,7 @@ func main() {
 		role := rooms.Role(r.URL.Query().Get("role"))
 
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-			OriginPatterns: []string{allowedOrigin, "127.0.0.1:3000", "localhost:3000"},
+			OriginPatterns: []string{originHost(allowedOrigin), "127.0.0.1:3000", "localhost:3000"},
 		})
 		if err != nil {
 			return

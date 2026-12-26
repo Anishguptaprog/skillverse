@@ -44,7 +44,8 @@ export function TelemetryCharts({ history, relevantMetrics }: TelemetryChartsPro
             <AreaChart data={data}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
-              <YAxis stroke="#64748b" fontSize={11} />
+              <YAxis yAxisId="left" stroke="#64748b" fontSize={11} width={44} />
+              <YAxis yAxisId="right" orientation="right" domain={[0, 100]} stroke="#64748b" fontSize={11} width={32} />
               <Tooltip
                 contentStyle={{
                   backgroundColor: "#0f172a",
@@ -53,12 +54,23 @@ export function TelemetryCharts({ history, relevantMetrics }: TelemetryChartsPro
                 }}
               />
               <Area
+                yAxisId="left"
                 type="monotone"
                 dataKey="latencyMs"
                 name="Latency (ms)"
                 stroke="#f59e0b"
                 fill="#f59e0b"
                 fillOpacity={0.15}
+                isAnimationActive={false}
+              />
+              <Area
+                yAxisId="right"
+                type="monotone"
+                dataKey="systemHealth"
+                name="Health (%)"
+                stroke="#10b981"
+                fill="#10b981"
+                fillOpacity={0.08}
                 isAnimationActive={false}
               />
             </AreaChart>
@@ -81,7 +93,10 @@ export function TelemetryCharts({ history, relevantMetrics }: TelemetryChartsPro
             <AreaChart data={data}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
-              <YAxis stroke="#64748b" fontSize={11} />
+              <YAxis yAxisId="left" stroke="#64748b" fontSize={11} width={44} />
+              {showQueue && (
+                <YAxis yAxisId="right" orientation="right" domain={[0, 100]} stroke="#64748b" fontSize={11} width={32} />
+              )}
               <Tooltip
                 contentStyle={{
                   backgroundColor: "#0f172a",
@@ -89,38 +104,27 @@ export function TelemetryCharts({ history, relevantMetrics }: TelemetryChartsPro
                   fontSize: "12px",
                 }}
               />
-              {showQueue ? (
-                <Area
-                  type="monotone"
-                  dataKey="queueBacklog"
-                  name="Queue Backlog"
-                  stroke="#38bdf8"
-                  fill="#38bdf8"
-                  fillOpacity={0.2}
-                  isAnimationActive={false}
-                />
-              ) : (
-                <>
-                  <Area
-                    type="monotone"
-                    dataKey="dbCpu"
-                    name="DB CPU %"
-                    stroke="#f43f5e"
-                    fill="#f43f5e"
-                    fillOpacity={0.15}
-                    isAnimationActive={false}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey={showCache ? "cacheHitRate" : "appCpu"}
-                    name={showCache ? "Cache Hit %" : "App CPU %"}
-                    stroke="#10b981"
-                    fill="#10b981"
-                    fillOpacity={0.15}
-                    isAnimationActive={false}
-                  />
-                </>
-              )}
+              {/* Series must be direct children: recharts 2 skips fragments on React 19. */}
+              <Area
+                yAxisId="left"
+                type="monotone"
+                dataKey={showQueue ? "queueBacklog" : "dbCpu"}
+                name={showQueue ? "Queue Backlog" : "DB CPU %"}
+                stroke={showQueue ? "#38bdf8" : "#f43f5e"}
+                fill={showQueue ? "#38bdf8" : "#f43f5e"}
+                fillOpacity={0.15}
+                isAnimationActive={false}
+              />
+              <Area
+                yAxisId={showQueue ? "right" : "left"}
+                type="monotone"
+                dataKey={showQueue ? "errorRate" : showCache ? "cacheHitRate" : "appCpu"}
+                name={showQueue ? "Error Rate %" : showCache ? "Cache Hit %" : "App CPU %"}
+                stroke={showQueue ? "#f43f5e" : "#10b981"}
+                fill={showQueue ? "#f43f5e" : "#10b981"}
+                fillOpacity={0.15}
+                isAnimationActive={false}
+              />
             </AreaChart>
           </ResponsiveContainer>
         </div>

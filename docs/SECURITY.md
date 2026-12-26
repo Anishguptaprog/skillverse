@@ -6,7 +6,7 @@
 - Validate all structured data (scenarios, shareable result payloads) with Zod schemas before use.
 - Never execute arbitrary user-supplied code or shell commands.
 - Keep all logs, metrics, hostnames, and datasets strictly fictional.
-- Do not collect PII or store sensitive data in `localStorage`/`sessionStorage` in M1.
+- Do not collect PII or store sensitive data in `localStorage`/`sessionStorage` in M1. Game progress (best grades, daily streak) is the only stored data; it is Zod-validated on read.
 - Never expose server secrets or service-role credentials to client bundles (`NEXT_PUBLIC_*` is public-only).
 - Configure strict HTTP security headers and Content Security Policy (CSP) in `next.config.*`.
 

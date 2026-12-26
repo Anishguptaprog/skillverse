@@ -1,7 +1,10 @@
 import type { CoOpRole } from "./types";
 
+/** Events that change the shared game. The server replays them to anyone who joins late. */
+export type CoOpGameEvent = "start" | "tick" | "action" | "to_diagnosis" | "diagnosis" | "reset";
+
 export interface CoOpServerMessage {
-  type: "action" | "chat" | "tick" | "start" | "diagnosis" | "player_joined" | "player_left";
+  type: CoOpGameEvent | "chat" | "player_joined" | "player_left";
   role: CoOpRole;
   payload: string;
   timestamp: number;
