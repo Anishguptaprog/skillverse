@@ -1,0 +1,295 @@
+import type { ScenarioDefinition } from "../types";
+
+export const blackFridayScenario: ScenarioDefinition = {
+  id: "black-friday-meltdown",
+  slug: "black-friday-meltdown",
+  title: "The Black Friday Meltdown",
+  subtitle: "E-commerce checkout latency spiking as database CPU hits 98%.",
+  difficulty: "easy",
+  estimatedMinutes: 8,
+  alertTitle: "P1 Alert: Checkout API p95 latency > 2,400ms",
+  businessImpact:
+    "Flash sale traffic tripled checkout volume. Orders are timing out and carts fail to load.",
+  serviceDependencies: [
+    "api-gateway -> checkout-service (HTTP)",
+    "checkout-service -> catalog-db (PostgreSQL primary)",
+    "checkout-service -> redis-catalog (Cache, currently bypassed on promo filter)",
+  ],
+  recentDeployments: [
+    "2h ago: v2.14.0 — Added dynamic category badge filter on product listing endpoint",
+    "1d ago: v2.13.4 — Updated checkout copy and analytics tags",
+  ],
+  relevantMetrics: [
+    "rps",
+    "latencyMs",
+    "errorRate",
+    "appCpu",
+    "dbCpu",
+    "dbConnections",
+    "cacheHitRate",
+    "budget",
+    "systemHealth",
+  ],
+  tickSeconds: 20,
+  maxDurationSeconds: 480,
+  targetResolutionSeconds: 180,
+  initialBudget: 1000,
+  initialMetrics: {
+    rps: 1850,
+    latencyMs: 2450,
+    errorRate: 18.5,
+    appCpu: 58,
+    dbCpu: 97,
+    dbConnections: 96,
+    cacheHitRate: 28,
+    queueBacklog: 0,
+    budget: 1000,
+    elapsedSeconds: 0,
+    systemHealth: 36,
+  },
+  initialParameters: {
+    baseRps: 1850,
+    appCapacity: 4,
+    dbQueryCost: 2.3,
+    dbPoolSize: 100,
+    cacheHitTarget: 28,
+    ttlJitterEnabled: false,
+    requestCoalescingEnabled: false,
+    staleFallbackEnabled: false,
+    stampedeActive: false,
+    queueArrivalRate: 0,
+    workerThroughput: 0,
+    queuePartitioningEnabled: false,
+    rateLimitFactor: 1,
+  },
+  initialLogs: [
+    {
+      level: "ERROR",
+      source: "app",
+      message: "GET /api/products?promo=bf2026 timed out after 2500ms waiting for DB pool",
+    },
+    {
+      level: "WARN",
+      source: "db",
+      message: "Active connections 96/100; 42 queries waiting on CPU scheduler",
+    },
+  ],
+  actions: [
+    {
+      id: "inspect-app-logs",
+      label: "Inspect Application Logs",
+      description: "Check recent stack traces and slow endpoint warnings.",
+      category: "diagnostic",
+      cost: 0,
+      cooldownTicks: 0,
+      maxUses: 1,
+      role: "app",
+      outcomeQuality: "helpful",
+      explanation: "Revealed /api/products?promo=bf2026 is bypassing cache and hammering PostgreSQL.",
+      revealLogs: [
+        {
+          level: "WARN",
+          source: "app",
+          message: "Cache bypass triggered for query param promo=bf2026; 1,100 req/s hitting DB directly.",
+        },
+      ],
+      effects: {},
+    },
+    {
+      id: "inspect-slow-queries",
+      label: "Inspect DB Slow-Query Log",
+      description: "View top queries consuming database CPU time.",
+      category: "diagnostic",
+      cost: 0,
+      cooldownTicks: 0,
+      maxUses: 1,
+      role: "infra",
+      outcomeQuality: "helpful",
+      explanation: "Confirmed a full sequential scan on products.promo_tag is burning 89% of DB CPU.",
+      revealLogs: [
+        {
+          level: "ERROR",
+          source: "db",
+          message: "SEQ SCAN on products (420k rows) WHERE promo_tag = $1 — avg 184ms, 1,080 calls/s.",
+        },
+      ],
+      effects: {},
+    },
+    {
+      id: "inspect-deployments",
+      label: "Inspect Recent Deployments",
+      description: "Review recent releases and config changes.",
+      category: "diagnostic",
+      cost: 0,
+      cooldownTicks: 0,
+      maxUses: 1,
+      role: "app",
+      outcomeQuality: "helpful",
+      explanation: "v2.14.0 deployed 2h ago introduced the unindexed promo_tag filter.",
+      revealLogs: [
+        {
+          level: "INFO",
+          source: "deploy",
+          message: "v2.14.0 diff: added WHERE promo_tag = ? without index or Redis cache key.",
+        },
+      ],
+      effects: {},
+    },
+    {
+      id: "add-app-servers",
+      label: "Add Application Servers",
+      description: "Scale checkout-service from 4 to 8 instances.",
+      category: "remediation",
+      cost: 300,
+      cooldownTicks: 1,
+      maxUses: 2,
+      role: "infra",
+      outcomeQuality: "harmful",
+      explanation:
+        "App CPU was only 58%. Adding app servers increased concurrent DB queries and worsened database contention.",
+      revealLogs: [
+        {
+          level: "WARN",
+          source: "db",
+          message: "More app pods opened additional DB queries; CPU saturation remains critical.",
+        },
+      ],
+      effects: {
+        appCapacityDelta: 4,
+      },
+    },
+    {
+      id: "expand-db-pool",
+      label: "Increase DB Connection Pool",
+      description: "Raise max pool size from 100 to 200 connections.",
+      category: "remediation",
+      cost: 50,
+      cooldownTicks: 1,
+      maxUses: 1,
+      role: "infra",
+      outcomeQuality: "harmful",
+      explanation:
+        "Raising max connections on a CPU-bound database increases context switching instead of throughput.",
+      revealLogs: [
+        {
+          level: "WARN",
+          source: "db",
+          message: "Connection count jumped to 180; lock & CPU context-switch overhead increased.",
+        },
+      ],
+      effects: {
+        dbPoolDelta: 100,
+      },
+    },
+    {
+      id: "add-db-index",
+      label: "Add Index on products.promo_tag",
+      description: "Create a concurrent B-tree index to eliminate the sequential scan.",
+      category: "remediation",
+      cost: 150,
+      cooldownTicks: 1,
+      maxUses: 1,
+      role: "infra",
+      outcomeQuality: "helpful",
+      explanation:
+        "Eliminated the 420k-row sequential scan, cutting DB query cost by 70%.",
+      revealLogs: [
+        {
+          level: "INFO",
+          source: "db",
+          message: "CREATE INDEX CONCURRENTLY idx_products_promo_tag completed; query time dropped to 2ms.",
+        },
+      ],
+      effects: {
+        dbQueryCostMultiplier: 0.3,
+      },
+    },
+    {
+      id: "enable-promo-cache",
+      label: "Enable Redis Cache for Promo Queries",
+      description: "Cache /api/products?promo=* responses for 60s in Redis.",
+      category: "remediation",
+      cost: 100,
+      cooldownTicks: 1,
+      maxUses: 1,
+      role: "app",
+      outcomeQuality: "helpful",
+      explanation:
+        "Offloaded 90% of repetitive read traffic from PostgreSQL to Redis.",
+      revealLogs: [
+        {
+          level: "INFO",
+          source: "cache",
+          message: "Promo catalog cache enabled; hit rate climbing above 88%.",
+        },
+      ],
+      effects: {
+        cacheHitTarget: 90,
+      },
+    },
+    {
+      id: "enable-rate-limit",
+      label: "Enable Aggressive Rate Limiting",
+      description: "Throttle incoming API traffic by 25% to shed load.",
+      category: "remediation",
+      cost: 50,
+      cooldownTicks: 1,
+      maxUses: 1,
+      role: "app",
+      outcomeQuality: "neutral",
+      explanation:
+        "Reduced DB pressure slightly, but rejected legitimate Black Friday shoppers.",
+      effects: {
+        rateLimitFactor: 0.75,
+      },
+    },
+  ],
+  rootCauseOptions: [
+    {
+      id: "rc-unindexed-query",
+      label: "Repeated unindexed sequential-scan queries bypassing cache under high read traffic",
+      isCorrect: true,
+    },
+    {
+      id: "rc-app-cpu",
+      label: "Insufficient application server instances for JSON serialization",
+      isCorrect: false,
+    },
+    {
+      id: "rc-pool-small",
+      label: "Database connection pool limit was configured too low for normal traffic",
+      isCorrect: false,
+    },
+    {
+      id: "rc-ddos",
+      label: "External DDoS attack targeting the payment webhook",
+      isCorrect: false,
+    },
+  ],
+  learningReport: {
+    whatCausedIncident:
+      "Release v2.14.0 introduced an unindexed filter on `products.promo_tag` that bypassed Redis caching. Under Black Friday traffic, 1,000+ sequential scans per second saturated PostgreSQL CPU.",
+    evidenceUsed: [
+      "Application CPU was healthy (58%) while Database CPU was pinned at 97%.",
+      "Slow-query logs showed a sequential scan on 420k rows running over 1,000 times/second.",
+      "Cache hit rate dropped to 28% because `promo=bf2026` bypassed the cache layer.",
+    ],
+    alternativeApproaches: [
+      "Adding the missing B-tree index fixes query cost at the database layer.",
+      "Enabling Redis caching for promo queries absorbs repetitive read traffic.",
+      "Combining both gives the fastest, lowest-cost recovery.",
+    ],
+    engineeringConcepts: [
+      "Database indexing & sequential vs. index scans",
+      "Read-through caching for hot read endpoints",
+      "Bottleneck diagnosis before horizontal app scaling",
+      "Connection pool sizing on CPU-bound databases",
+    ],
+    realWorldApplication:
+      "Scaling stateless app servers when the database is the bottleneck often makes outages worse by multiplying concurrent queries. Always check where time is spent before adding compute.",
+    furtherLearningSlugs: [
+      "diagnosing-database-bottlenecks",
+      "caching-and-stampede-prevention",
+    ],
+  },
+};

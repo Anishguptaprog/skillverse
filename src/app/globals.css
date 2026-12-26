@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #090d16;
+  --surface: #111827;
+  --surface-elevated: #172033;
+  --border: #1f2a40;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  overflow-x: hidden;
+}
+
+.bg-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
